@@ -1,0 +1,18 @@
+# Compilados y cachés
+backend/target/
+mobile/build/
+mobile/.dart_tool/
+__pycache__/
+*.apk
+
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+.claude/
+
+# Repositorios de terceros clonados como referencia (enlaces en el README)
+tools/*/
+
+# Fotogramas intermedios de los renders
+renders/preview/

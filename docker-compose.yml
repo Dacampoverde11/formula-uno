@@ -1,0 +1,35 @@
+# Formula Uno — backend (Rust/axum) + PostgreSQL.
+# Uso:  docker compose up --build
+# Las credenciales son SOLO de desarrollo local; en producción usar secretos/variables externas.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-f1}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-f1_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-formula_uno}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-f1}:${POSTGRES_PASSWORD:-f1_dev_password}@db:5432/${POSTGRES_DB:-formula_uno}
+      BIND_ADDR: 0.0.0.0:8080
+      RUST_LOG: info,tower_http=info
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:

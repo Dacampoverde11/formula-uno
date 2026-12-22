@@ -1,0 +1,31 @@
+[package]
+name = "formula_uno_backend"
+version = "0.1.0"
+edition = "2021"
+description = "Formula Uno: backend de telemetría y tiempos de vuelta en arquitectura de 3 capas"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "formula_uno_backend"
+path = "src/main.rs"
+
+[dependencies]
+# Presentación (HTTP)
+axum = "0.8"
+tower-http = { version = "0.6", features = ["trace", "cors"] }
+# Persistencia
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "macros", "migrate"] }
+# Compartidos por todas las capas (tipos de datos puros, sin I/O)
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
