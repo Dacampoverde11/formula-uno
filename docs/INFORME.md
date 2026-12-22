@@ -171,37 +171,111 @@ sequenceDiagram
 
 Si el tiempo es de 40 s o menos, la app avisa de que el servidor la rechazará, pero la guarda igualmente.
 
-### 6.2 Sincronizar
+### 6.2 Sincronizar (Borde, Control, Modelo)
+
+La sincronización sigue el patrón **BCM**. La app y el backend son dos sistemas, y cada uno tiene sus propios roles:
+
+| Rol | App móvil | Backend |
+|---|---|---|
+| **Borde (B)**: habla con el exterior | `LeaderboardScreen` con el usuario, `RaceApiClient` con el servidor | `handlers.rs` y `dto.rs` con la app |
+| **Control (C)**: coordina el proceso | `RaceRepository` | `RaceService` |
+| **Modelo (M)**: datos, reglas y almacenamiento | `LocalLap`, `LeaderboardRow`, `LapLocalStore` (SQLite) | `NewLap`, `Lap`, `standings.rs`, `PgRaceRepository` (PostgreSQL) |
+
+El usuario solo interactúa con un borde, los bordes no acceden al almacenamiento y el modelo no llama a los otros dos roles. Los dos sistemas se comunican de borde a borde, por HTTP.
+
+**Subida de las vueltas pendientes**
 
 ```mermaid
 sequenceDiagram
     actor U as Usuario
-    participant R as RaceRepository
-    participant S as SQLite
-    participant A as API
-    participant D as PostgreSQL
-    U->>R: Sincronizar
+    box rgba(33, 150, 243, 0.15) App móvil
+        participant LS as B: LeaderboardScreen
+        participant RR as C: RaceRepository
+        participant ST as M: LapLocalStore
+        participant AC as B: RaceApiClient
+    end
+    box rgba(255, 152, 0, 0.15) Backend
+        participant H as B: handlers
+        participant SV as C: RaceService
+        participant LP as M: NewLap / Lap
+        participant PG as M: PgRaceRepository
+    end
+    U->>LS: Pulsa Sincronizar
+    LS->>RR: sync()
     loop Mientras haya pendientes (lotes de 500)
-        R->>S: Lee vueltas pending
-        R->>A: POST /sync/batch
+        RR->>ST: pendingLaps()
+        ST-->>RR: Vueltas pending
+        RR->>AC: syncBatch(vueltas)
+        AC->>H: POST /sync/batch
+        H->>SV: sync_batch(vueltas)
         loop Por cada vuelta
-            A->>A: Valida las reglas
-            A->>D: INSERT ... ON CONFLICT DO NOTHING
+            SV->>LP: validate()
+            alt Cumple las reglas
+                LP-->>SV: Lap válida
+                SV->>PG: insert_if_absent(lap)
+                PG-->>SV: Insertada o ya existente
+            else Incumple una regla
+                LP-->>SV: Error con el motivo
+            end
         end
-        A-->>R: accepted, duplicate o rejected
-        R->>S: Marca synced o rejected (una transacción)
+        SV-->>H: Resultado por vuelta
+        H-->>AC: 200 accepted, duplicate o rejected
+        AC-->>RR: BatchResult
+        RR->>ST: applySyncResults()
+    end
+```
+
+`applySyncResults()` marca las vueltas como `synced` o `rejected` en una sola transacción. Si un id ya existe con otros datos, `RaceService` también la devuelve como `rejected`.
+
+**Descarga de la clasificación**
+
+```mermaid
+sequenceDiagram
+    actor U as Usuario
+    box rgba(33, 150, 243, 0.15) App móvil
+        participant LS as B: LeaderboardScreen
+        participant RR as C: RaceRepository
+        participant ST as M: LapLocalStore
+        participant AC as B: RaceApiClient
+    end
+    box rgba(255, 152, 0, 0.15) Backend
+        participant H as B: handlers
+        participant SV as C: RaceService
+        participant PG as M: PgRaceRepository
+        participant SD as M: standings
     end
     loop Por cada circuito
-        R->>A: GET /leaderboard?updated_after=...
-        alt Hubo cambios
-            A-->>R: Tabla completa
-            R->>S: Reemplaza la copia local
+        RR->>ST: lastServerTime()
+        ST-->>RR: Última marca de tiempo
+        RR->>AC: leaderboard(circuito, marca)
+        AC->>H: GET /leaderboard
+        H->>SV: leaderboard()
+        opt La app envió updated_after
+            SV->>PG: track_changed_since()
+            PG-->>SV: Sí o no
+        end
+        alt Hubo cambios o es la primera descarga
+            SV->>PG: laps_for_track()
+            PG-->>SV: Vueltas del circuito
+            SV->>SD: compute_standings()
+            SD-->>SV: Posiciones y puntos
+            SV-->>H: Tabla completa
+            H-->>AC: 200 changed = true
+            AC-->>RR: LeaderboardDownload
+            RR->>ST: replaceLeaderboard()
         else Sin cambios
-            A-->>R: changed = false
-            R->>S: Actualiza la marca de tiempo
+            SV-->>H: Sin filas
+            H-->>AC: 200 changed = false
+            AC-->>RR: LeaderboardDownload
+            RR->>ST: touchServerTime()
         end
     end
-    R-->>U: Resumen
+    RR-->>LS: SyncReport
+    LS->>RR: leaderboard() y pendingCount()
+    RR->>ST: Lee los datos locales
+    ST-->>RR: Caché, vueltas y pendientes
+    RR-->>LS: Clasificación actualizada
+    LS-->>U: Tabla y resumen
 ```
 
 Si la red falla a mitad, lo que no se confirmó sigue como `pending` y se envía en el siguiente intento.
